@@ -31,6 +31,8 @@ message DatasetPresentation {
   // Values: No account required, Free account required, Requester pays, Restricted.
   // No account required includes freely obtainable tokens, such as Planetary Computer SAS signing.
   DatasetPresentationFacet storage_access = 9;
+  // A call-to-action for dataset details, e.g. "Open as notebook".
+  DatasetDetailsAction details_action = 10;
 }
 
 // DatasetPresentationFacet combines a compact row summary with independently selectable filter values.
@@ -74,4 +76,20 @@ message DatasetPresentationResolution {
       }
     }
   }];
+}
+
+// DatasetDetailsAction is a call-to-action for dataset details, e.g. "Open as notebook".
+message DatasetDetailsAction {
+  // The main title for the action.
+  string title = 1 [(buf.validate.field).string.max_len = 200];
+  // A brief subtitle providing additional context.
+  string subtitle = 2 [(buf.validate.field).string.max_len = 500];
+  // Absolute HTTPS URL opened by the action.
+  string url = 3 [(buf.validate.field).string = {
+    uri: true
+    pattern: "(?i)^https://[^/?#:@][^/?#@]*([/?#]|$)"
+    max_len: 1000
+  }];
+  // The label for the action button.
+  string button_label = 4 [(buf.validate.field).string.max_len = 100];
 }

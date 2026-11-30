@@ -35,8 +35,12 @@ enum StorageType {
 
 // StorageLocation identifies a bucket, container, or local directory.
 message StorageLocation {
-  // Unique identifier of the storage location.
-  tilebox.v1.ID id = 1;
+  // Unique within the owning organization.
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
   // Use reference for the provider coordinates.
   string location = 2 [deprecated = true];
   // Use reference.type for the storage type.
@@ -196,19 +200,68 @@ message CreateStorageLocationRequest {
     max_bytes: 1024
   }];
   StorageLocationReference reference = 2 [(buf.validate.field).required = true];
+  // Defaults to a slug derived from the name. If the slug is taken, the server appends a random suffix.
+  // Use the slug returned by CreateStorageLocation. It cannot change after creation.
+  string slug = 3 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 100
+      pattern: "^[A-Za-z0-9-]*$"
+    }
+  ];
+}
+
+// GetStorageLocationRequest identifies a storage location in the caller's organization.
+message GetStorageLocationRequest {
+  option (buf.validate.message).oneof = {
+    fields: [
+      "id",
+      "slug"
+    ]
+    required: true
+  };
+  // The ID of the storage location to retrieve. The ID lookup is needed for storage event triggered jobs, since those
+  // store the location ID in the job input.
+  tilebox.v1.ID id = 1;
+  // The slug of the storage location to retrieve.
+  string slug = 2 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 100
+      pattern: "^[A-Za-z0-9-]*$"
+    }
+  ];
+}
+
+// DeleteStorageLocationRequest identifies the storage location to delete in the caller's organization.
+message DeleteStorageLocationRequest {
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
 }
 
 // TestStorageAccessRequest tests a saved location or an unsaved configuration without storing it.
 message TestStorageAccessRequest {
   option (buf.validate.message).oneof = {
     fields: [
-      "storage_location_id",
+      "slug",
       "create_request"
     ]
     required: true
   };
 
-  tilebox.v1.ID storage_location_id = 1;
+  string slug = 1 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 100
+      pattern: "^[A-Za-z0-9-]*$"
+    }
+  ];
   // Read this object without listing. If omitted, list one page and read a nonempty object when available.
   string object_key = 2 [
     features.field_presence = EXPLICIT,
@@ -240,7 +293,11 @@ message TestStorageAccessResponse {
 
 // ListStorageObjectsRequest lists objects in a saved storage location.
 message ListStorageObjectsRequest {
-  tilebox.v1.ID storage_location_id = 1 [(buf.validate.field).required = true];
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
   // Match keys starting with this string. Use a trailing slash to select a folder.
   string prefix = 2 [(buf.validate.field).string = {
     max_bytes: 4096
@@ -259,7 +316,7 @@ message ListStorageObjectsRequest {
     lte: 1000
   }];
   // Opaque token from the previous response. Empty starts a new listing.
-  // Keep storage_location_id, prefix, and delimiter unchanged between pages.
+  // Keep slug, prefix, and delimiter unchanged between pages.
   string page_token = 5;
 }
 
@@ -291,7 +348,11 @@ message UpdateStorageLocationRequest {
     expression: "has(this.name) || has(this.reference)"
   };
 
-  tilebox.v1.ID storage_location_id = 1 [(buf.validate.field).required = true];
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
   string name = 2 [
     features.field_presence = EXPLICIT,
     (buf.validate.field).string = {
@@ -388,7 +449,11 @@ message StorageSubscription {
   };
 
   tilebox.v1.ID id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
-  tilebox.v1.ID storage_location_id = 2;
+  string storage_location_slug = 2 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
   StorageSubscriptionType type = 3 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [0]
@@ -419,7 +484,11 @@ message CreateStorageSubscriptionRequest {
     expression: "(this.type == 1 && has(this.aws_sns)) || (this.type == 2 && has(this.google_pubsub)) || (this.type == 3 && has(this.azure_event_grid)) || (this.type == 4 && !has(this.aws_sns) && !has(this.google_pubsub) && !has(this.azure_event_grid))"
   };
 
-  tilebox.v1.ID storage_location_id = 1 [(buf.validate.field).required = true];
+  string storage_location_slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
   StorageSubscriptionType type = 2 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [0]
@@ -431,7 +500,11 @@ message CreateStorageSubscriptionRequest {
 
 // ListStorageSubscriptionsRequest lists subscriptions for a storage location.
 message ListStorageSubscriptionsRequest {
-  tilebox.v1.ID storage_location_id = 1 [(buf.validate.field).required = true];
+  string storage_location_slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
 }
 
 // NotifyObjectCreatedRequest sends a file-ready event to a TILEBOX_CLI subscription.
@@ -478,7 +551,11 @@ message StorageSubscriptionEvent {
 
 // ListStorageSubscriptionEventsRequest requests events received for a storage location.
 message ListStorageSubscriptionEventsRequest {
-  tilebox.v1.ID storage_location_id = 1 [(buf.validate.field).required = true];
+  string storage_location_slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
   // Pagination in descending receipt order; the default and maximum limit is 100.
   tilebox.v1.Pagination page = 2 [features.field_presence = EXPLICIT];
 }
@@ -508,28 +585,32 @@ message TriggeredStorageEvent {
   // The type of the storage event, e.g. created
   StorageEventType type = 2;
   // Object key within the bucket or container, or path relative to the local directory root.
-  string location = 3;
+  string object_key = 3;
 }
 
 // StorageLocationService manages storage locations, object access, and notifications.
 service StorageLocationService {
   // ListStorageLocations lists locations available to the caller.
   rpc ListStorageLocations(google.protobuf.Empty) returns (StorageLocations);
-  // GetStorageLocation gets a storage location by its ID.
-  rpc GetStorageLocation(tilebox.v1.ID) returns (StorageLocation);
+  // GetStorageLocation gets a storage location by slug or ID within the caller's organization.
+  rpc GetStorageLocation(GetStorageLocationRequest) returns (StorageLocation);
   // CreateStorageLocation registers an existing resource with optional object access.
   rpc CreateStorageLocation(CreateStorageLocationRequest) returns (StorageLocation);
   // UpdateStorageLocation changes the name or access settings. Access changes require ownership.
   rpc UpdateStorageLocation(UpdateStorageLocationRequest) returns (StorageLocation);
   // DeleteStorageLocation removes the location and its subscriptions from Tilebox without deleting cloud resources.
-  rpc DeleteStorageLocation(tilebox.v1.ID) returns (google.protobuf.Empty);
+  rpc DeleteStorageLocation(DeleteStorageLocationRequest) returns (google.protobuf.Empty);
 
-  // TestStorageAccess checks object access. A page without nonempty objects skips the read check.
+  // TestStorageAccess reads the specified object or samples a nonempty object from the first listing page.
+  // If listing yields no eligible object, it reads the temporary object if the write test creates one.
+  // Without either object, the read check is skipped.
   // Saved locations require read permission; drafts require creation access.
   // Server tests require public HTTPS endpoints on port 443. Local and client-managed access cannot be tested.
   rpc TestStorageAccess(TestStorageAccessRequest) returns (TestStorageAccessResponse);
-  // CreateStorageAccessSession returns client credentials. Location readers may request read or read/write access.
-  // Returns FAILED_PRECONDITION for absent, anonymous, or client-managed access.
+  // CreateStorageAccessSession returns connection settings. Location readers may request read or read/write access.
+  // For local directories it returns the configured runner-local path without credentials or expiry.
+  // The server does not check whether the path exists or whether the runner can access it.
+  // For cloud storage, absent, anonymous, or client-managed access returns FAILED_PRECONDITION.
   rpc CreateStorageAccessSession(CreateStorageAccessSessionRequest) returns (StorageAccessSession);
   // ListStorageObjects lists bucket or container contents. Requires read permission on the location.
   // Returns FAILED_PRECONDITION for absent or client-managed access, or local locations.

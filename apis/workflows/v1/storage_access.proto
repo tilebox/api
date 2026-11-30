@@ -110,7 +110,7 @@ message AWSS3StorageAccess {
     required: true
   };
 
-  // Public, unsigned reads.
+  // Send unsigned requests. The bucket policy determines which operations are allowed.
   google.protobuf.Empty anonymous = 1;
   // The client supplies its own credentials.
   google.protobuf.Empty client_managed = 2;
@@ -225,30 +225,57 @@ message StorageAzureConnection {
   string sas_token = 4;
 }
 
-// CreateStorageAccessSessionRequest fetches or renews credentials for a location.
+// StorageLocalConnection identifies a directory on the runner's filesystem.
+message StorageLocalConnection {
+  // Configured path as seen by the runner. Its filesystem permissions govern access.
+  string path = 1;
+}
+
+// CreateStorageAccessSessionRequest requests connection settings for a location in the caller's organization.
 message CreateStorageAccessSessionRequest {
-  tilebox.v1.ID storage_location_id = 1 [(buf.validate.field).required = true];
+  option (buf.validate.message).oneof = {
+    fields: [
+      "slug",
+      "id"
+    ]
+    required: true
+  };
+
+  // The ID of the storage location to create an access session for. The ID lookup is needed for storage event
+  // triggered jobs, since those store the location ID in the job input.
+  tilebox.v1.ID id = 1;
+  // The slug of the storage location to create an access session for.
+  string slug = 2 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 100
+      pattern: "^[A-Za-z0-9-]*$"
+    }
+  ];
   // Delegated writes require allow_write. Static keys retain their existing permissions.
-  StorageAccessPermission access = 2 [(buf.validate.field).enum = {
+  StorageAccessPermission access = 3 [(buf.validate.field).enum = {
     defined_only: true
     not_in: [0]
   }];
 }
 
-// StorageAccessSession contains client settings and credentials for a bucket or container.
+// StorageAccessSession contains connection settings for one storage location.
 message StorageAccessSession {
   option (buf.validate.message).oneof = {
     fields: [
       "s3",
       "gcs",
-      "azure"
+      "azure",
+      "local"
     ]
     required: true
   };
 
-  // Credential expiration. Request a new session to renew. Absent for static credentials.
+  // Credential expiration. Request a new session to renew. Absent for static credentials and local paths.
   google.protobuf.Timestamp expires_at = 1;
   StorageS3Connection s3 = 2;
   StorageGCSConnection gcs = 3;
   StorageAzureConnection azure = 4;
+  StorageLocalConnection local = 5;
 }
