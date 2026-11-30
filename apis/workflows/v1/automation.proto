@@ -76,7 +76,7 @@ message CronTrigger {
 // It contains the trigger arguments of the event that triggered the task, and the custom, user-defined task arguments.
 message Automation {
   // Details of the event that triggered the task. This is a serialized protobuf message. The type of the message
-  // depends on the type of the trigger, either StorageEventTriggerEvent or CronTriggerEvent.
+  // depends on the type of the trigger, either TriggeredStorageEvent or TriggeredCronEvent.
   bytes trigger_event = 1;
   // Additional, user-defined arguments for the task, to be deserialized by the task itself
   bytes args = 2;
