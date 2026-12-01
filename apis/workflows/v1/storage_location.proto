@@ -85,6 +85,17 @@ message StorageLocationReference {
   S3CompatibleBucketReference s3_compatible_bucket = 6;
   R2BucketReference r2_bucket = 7;
   TigrisBucketReference tigris_bucket = 8;
+  // Starting folder for connection tests and the object browser. Empty uses the bucket root.
+  // A trailing slash is optional on input and included on output. Object keys stay bucket-relative.
+  string default_prefix = 9 [(buf.validate.field).string = {
+    max_bytes: 4096
+    not_contains: "\x00"
+  }];
+  option (buf.validate.message).cel = {
+    id: "storage_location_reference.default_prefix"
+    message: "Use a bucket or container folder without leading slashes, empty components, or dot components."
+    expression: "this.default_prefix == '' || (!has(this.local) && !this.default_prefix.startsWith('/') && !this.default_prefix.contains('//') && this.default_prefix.split('/').all(p, p != '.' && p != '..') && (this.default_prefix.endsWith('/') || size(bytes(this.default_prefix)) < 4096))"
+  };
 }
 
 // S3CompatibleBucketReference identifies a bucket at an S3 endpoint.
