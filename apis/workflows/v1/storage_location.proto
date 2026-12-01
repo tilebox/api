@@ -35,20 +35,22 @@ enum StorageType {
 
 // StorageLocation identifies a bucket, container, or local directory.
 message StorageLocation {
+  // Unique identifier of the storage location.
+  tilebox.v1.ID id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Unique within the owning organization.
-  string slug = 1 [(buf.validate.field).string = {
+  string slug = 2 [(buf.validate.field).string = {
     min_len: 1
     max_len: 100
     pattern: "^[A-Za-z0-9-]*$"
   }];
   // Use reference for the provider coordinates.
-  string location = 2 [deprecated = true];
+  string location = 3 [deprecated = true];
   // Use reference.type for the storage type.
-  StorageType type = 3 [deprecated = true];
+  StorageType type = 4 [deprecated = true];
   // Display name of the storage location.
-  string name = 4 [(buf.validate.field).string.max_bytes = 1024];
+  string name = 5 [(buf.validate.field).string.max_bytes = 1024];
   // Provider coordinates and optional object access. Responses omit stored credentials.
-  StorageLocationReference reference = 5;
+  StorageLocationReference reference = 6;
 }
 
 // StorageLocationReference identifies a resource and its access settings. Set the field matching type.
@@ -138,6 +140,8 @@ message AWSS3BucketReference {
     max_bytes: 128
   }];
   AWSS3StorageAccess access = 3;
+  // Acknowledge Requester Pays charges on signed requests to this bucket.
+  bool requester_pays = 4;
 }
 
 // GCSBucketReference identifies a Google Cloud Storage bucket and its project.
