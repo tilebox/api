@@ -208,6 +208,8 @@ message StorageS3Connection {
   string secret_access_key = 6;
   // Present for temporary credentials.
   string session_token = 7;
+  // Send the AWS Requester Pays acknowledgement when signing S3 requests.
+  bool requester_pays = 8;
 }
 
 // StorageGCSConnection contains native GCS client settings and credentials.
