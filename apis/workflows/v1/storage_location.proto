@@ -630,7 +630,8 @@ service StorageLocationService {
   // CreateStorageAccessSession returns connection settings. Location readers may request read or read/write access.
   // For local directories it returns the configured runner-local path without credentials or expiry.
   // The server does not check whether the path exists or whether the runner can access it.
-  // For cloud storage, absent, anonymous, or client-managed access returns FAILED_PRECONDITION.
+  // Cloud connections specify whether to use unsigned requests, caller credentials, or returned credentials.
+  // Missing cloud access configuration returns FAILED_PRECONDITION.
   rpc CreateStorageAccessSession(CreateStorageAccessSessionRequest) returns (StorageAccessSession);
   // ListStorageObjects lists bucket or container contents. Requires read permission on the location.
   // Returns FAILED_PRECONDITION for absent or client-managed access, or local locations.
