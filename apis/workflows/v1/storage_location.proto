@@ -86,11 +86,15 @@ message StorageLocationReference {
   R2BucketReference r2_bucket = 7;
   TigrisBucketReference tigris_bucket = 8;
   // Starting folder for connection tests and the object browser. Empty uses the bucket root.
+  // Omit on create to start at root. Omit on update to keep the saved folder.
   // A trailing slash is optional on input and included on output. Object keys stay bucket-relative.
-  string default_prefix = 9 [(buf.validate.field).string = {
-    max_bytes: 4096
-    not_contains: "\x00"
-  }];
+  string default_prefix = 9 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).string = {
+      max_bytes: 4096
+      not_contains: "\x00"
+    }
+  ];
   option (buf.validate.message).cel = {
     id: "storage_location_reference.default_prefix"
     message: "Use a bucket or container folder without leading slashes, empty components, or dot components."
@@ -376,7 +380,8 @@ message UpdateStorageLocationRequest {
     }
   ];
   // Supply the complete reference with unchanged resource coordinates to replace access settings.
-  // Only omitted credentials are retained within the same method; other omitted settings use their defaults.
+  // Omit default_prefix to keep the saved folder, or send an empty string to clear it.
+  // Omitted credentials are retained within the same method; other omitted settings use their defaults.
   // Switching methods requires complete credentials.
   // Omitting access removes saved credentials. Issued credentials may remain valid.
   StorageLocationReference reference = 3;
