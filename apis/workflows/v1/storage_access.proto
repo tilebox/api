@@ -200,6 +200,17 @@ message S3CompatibleStorageAccess {
 
 // StorageS3Connection contains S3-compatible client settings and credentials.
 message StorageS3Connection {
+  option (buf.validate.message).cel = {
+    id: "storage_s3_connection.credentials"
+    message: "Tilebox-managed access requires both keys; other modes must omit all credentials."
+    expression: "this.credential_mode == 3 ? this.access_key_id != '' && this.secret_access_key != '' : this.access_key_id == '' && this.secret_access_key == '' && this.session_token == ''"
+  };
+  option (buf.validate.message).cel = {
+    id: "storage_s3_connection.requester_pays"
+    message: "Requester Pays requires signed requests."
+    expression: "!this.requester_pays || this.credential_mode != 1"
+  };
+
   string endpoint = 1;
   string bucket = 2;
   string region = 3;
@@ -210,21 +221,45 @@ message StorageS3Connection {
   string session_token = 7;
   // Send the AWS Requester Pays acknowledgement when signing S3 requests.
   bool requester_pays = 8;
+  StorageCredentialMode credential_mode = 9 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
 }
 
 // StorageGCSConnection contains native GCS client settings and credentials.
 message StorageGCSConnection {
+  option (buf.validate.message).cel = {
+    id: "storage_gcs_connection.credentials"
+    message: "Only Tilebox-managed access carries an access token."
+    expression: "(this.credential_mode == 3) == (this.access_token != '')"
+  };
+
   string bucket = 1;
   string access_token = 2;
+  StorageCredentialMode credential_mode = 3 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
 }
 
 // StorageAzureConnection contains Azure Blob client settings and credentials.
 message StorageAzureConnection {
+  option (buf.validate.message).cel = {
+    id: "storage_azure_connection.credentials"
+    message: "Only Tilebox-managed access carries a SAS token."
+    expression: "(this.credential_mode == 3) == (this.sas_token != '')"
+  };
+
   string endpoint = 1;
   string account_name = 2;
   string container = 3;
   // SAS query string without a leading '?'.
   string sas_token = 4;
+  StorageCredentialMode credential_mode = 5 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
 }
 
 // StorageLocalConnection identifies a directory on the runner's filesystem.
@@ -262,6 +297,17 @@ message CreateStorageAccessSessionRequest {
   }];
 }
 
+// StorageCredentialMode tells a cloud client how to authenticate requests.
+enum StorageCredentialMode {
+  STORAGE_CREDENTIAL_MODE_UNSPECIFIED = 0;
+  // Make unsigned requests even if credentials are available locally.
+  STORAGE_CREDENTIAL_MODE_ANONYMOUS = 1;
+  // Use the caller's provider credentials.
+  STORAGE_CREDENTIAL_MODE_CLIENT_MANAGED = 2;
+  // Use the credentials in the provider connection.
+  STORAGE_CREDENTIAL_MODE_TILEBOX_MANAGED = 3;
+}
+
 // StorageAccessSession contains connection settings for one storage location.
 message StorageAccessSession {
   option (buf.validate.message).oneof = {
@@ -274,10 +320,18 @@ message StorageAccessSession {
     required: true
   };
 
-  // Credential expiration. Request a new session to renew. Absent for static credentials and local paths.
-  google.protobuf.Timestamp expires_at = 1;
-  StorageS3Connection s3 = 2;
-  StorageGCSConnection gcs = 3;
-  StorageAzureConnection azure = 4;
-  StorageLocalConnection local = 5;
+  option (buf.validate.message).cel = {
+    id: "storage_access_session.expiry"
+    message: "Only temporary credentials require an expiration."
+    expression: "has(this.expires_at) == ((has(this.s3) && this.s3.session_token != '') || (has(this.gcs) && this.gcs.access_token != '') || (has(this.azure) && this.azure.sas_token != ''))"
+  };
+
+  // Use this ID and the original requested access to renew an expiring session.
+  tilebox.v1.ID storage_location_id = 1 [(buf.validate.field).required = true];
+  // Expiration of credentials returned in the connection. Request a new session to renew.
+  google.protobuf.Timestamp expires_at = 2;
+  StorageS3Connection s3 = 3;
+  StorageGCSConnection gcs = 4;
+  StorageAzureConnection azure = 5;
+  StorageLocalConnection local = 6;
 }
