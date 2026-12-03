@@ -14,6 +14,7 @@ option features.field_presence = IMPLICIT;
 
 // StorageAccessPermission selects the operations requested for a session.
 enum StorageAccessPermission {
+  // Use read-write when the location allows delegated writes, otherwise read.
   STORAGE_ACCESS_PERMISSION_UNSPECIFIED = 0;
   // Read objects and list keys.
   STORAGE_ACCESS_PERMISSION_READ = 1;
@@ -290,11 +291,9 @@ message CreateStorageAccessSessionRequest {
       pattern: "^[A-Za-z0-9-]*$"
     }
   ];
-  // Delegated writes require allow_write. Static keys retain their existing permissions.
-  StorageAccessPermission access = 3 [(buf.validate.field).enum = {
-    defined_only: true
-    not_in: [0]
-  }];
+  // Omit to use the configured delegated permissions. Explicit read-write requires allow_write.
+  // Static keys, client-managed credentials, anonymous access, and local paths retain their existing permissions.
+  StorageAccessPermission access = 3 [(buf.validate.field).enum.defined_only = true];
 }
 
 // StorageCredentialMode tells a cloud client how to authenticate requests.
