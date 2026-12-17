@@ -31,6 +31,18 @@ enum StorageType {
   STORAGE_TYPE_TIGRIS = 6;
   // Bucket served by another S3-compatible provider
   STORAGE_TYPE_S3_COMPATIBLE = 7;
+  // Tilebox-hosted object storage bucket
+  STORAGE_TYPE_TILEBOX_HOSTED = 8;
+}
+
+// StorageLocationStats contains periodically synced usage statistics for a storage location.
+message StorageLocationStats {
+  // Total stored size in bytes.
+  int64 size_bytes = 1;
+  // Total number of stored objects.
+  int64 object_count = 2;
+  // Time when these statistics were last synced from the storage provider.
+  google.protobuf.Timestamp synced_at = 3;
 }
 
 // StorageLocation identifies a bucket, container, or local directory.
@@ -51,6 +63,8 @@ message StorageLocation {
   string name = 5 [(buf.validate.field).string.max_bytes = 1024];
   // Provider coordinates and optional object access. Responses omit stored credentials.
   StorageLocationReference reference = 6;
+  // Periodically synced usage statistics, populated for Tilebox-hosted buckets after the first sync.
+  StorageLocationStats stats = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // StorageLocationReference identifies a resource and its access settings. Set the field matching type.
@@ -64,14 +78,15 @@ message StorageLocationReference {
       "local",
       "s3_compatible_bucket",
       "r2_bucket",
-      "tigris_bucket"
+      "tigris_bucket",
+      "tilebox_hosted_bucket"
     ]
     required: true
   };
   option (buf.validate.message).cel = {
     id: "storage_location_reference.type"
     message: "The storage type must match the provider reference."
-    expression: "(this.type == 1 && has(this.gcs_bucket)) || (this.type == 2 && has(this.aws_s3_bucket)) || (this.type == 3 && has(this.local)) || (this.type == 4 && has(this.azure_blob)) || (this.type == 5 && has(this.r2_bucket)) || (this.type == 6 && has(this.tigris_bucket)) || (this.type == 7 && has(this.s3_compatible_bucket))"
+    expression: "(this.type == 1 && has(this.gcs_bucket)) || (this.type == 2 && has(this.aws_s3_bucket)) || (this.type == 3 && has(this.local)) || (this.type == 4 && has(this.azure_blob)) || (this.type == 5 && has(this.r2_bucket)) || (this.type == 6 && has(this.tigris_bucket)) || (this.type == 7 && has(this.s3_compatible_bucket)) || (this.type == 8 && has(this.tilebox_hosted_bucket))"
   };
 
   AWSS3BucketReference aws_s3_bucket = 1;
@@ -95,6 +110,7 @@ message StorageLocationReference {
       not_contains: "\x00"
     }
   ];
+  TileboxHostedBucketReference tilebox_hosted_bucket = 10;
   option (buf.validate.message).cel = {
     id: "storage_location_reference.default_prefix"
     message: "Use a bucket or container folder without leading slashes, empty components, or dot components."
@@ -142,6 +158,68 @@ message TigrisBucketReference {
     max_bytes: 63
   }];
   TigrisStorageAccess access = 2;
+}
+
+// TileboxHostedStorageRegion identifies the geographic region where a Tilebox-hosted bucket stores object data.
+enum TileboxHostedStorageRegion {
+  // Server selects the default region (EU_CENTRAL).
+  TILEBOX_HOSTED_STORAGE_REGION_UNSPECIFIED = 0;
+  // Europe (Frankfurt)
+  TILEBOX_HOSTED_STORAGE_REGION_EU_CENTRAL = 1;
+  // US East (Virginia)
+  TILEBOX_HOSTED_STORAGE_REGION_US_EAST = 2;
+  // US West (San Jose)
+  TILEBOX_HOSTED_STORAGE_REGION_US_WEST = 3;
+  // Asia Pacific (Singapore)
+  TILEBOX_HOSTED_STORAGE_REGION_AP_SOUTHEAST = 4;
+  // Asia Pacific (Tokyo)
+  TILEBOX_HOSTED_STORAGE_REGION_AP_NORTHEAST = 5;
+}
+
+// TileboxHostedLifecycleRule automatically deletes matching objects after a retention period.
+message TileboxHostedLifecycleRule {
+  // Literal key prefix to match (for example "cache/" or "tmp/"). Empty matches all objects in the bucket.
+  string prefix = 1 [
+    (buf.validate.field).string = {
+      max_bytes: 4096
+      not_contains: "\x00"
+    },
+    (buf.validate.field).cel = {
+      id: "tilebox_hosted_lifecycle_rule.prefix"
+      message: "Use a relative key prefix without leading slashes, empty components, or dot components."
+      expression: "this == '' || (!this.startsWith('/') && !this.contains('//') && this.split('/').all(p, p != '.' && p != '..'))"
+    }
+  ];
+  // Permanently delete matching objects this many days after creation (executed at midnight UTC).
+  int32 expiration_days = 2 [(buf.validate.field).int32 = {
+    gte: 1
+    lte: 36500
+  }];
+}
+
+// TileboxHostedLifecycleRules configures automatic object expiration for a Tilebox-hosted bucket.
+message TileboxHostedLifecycleRules {
+  option (buf.validate.message).cel = {
+    id: "tilebox_hosted_lifecycle_rules.unique_prefixes"
+    message: "Lifecycle rules must use distinct prefixes."
+    expression: "this.rules.all(r, this.rules.filter(x, x.prefix == r.prefix).size() == 1)"
+  };
+
+  // Up to 10 expiration rules with distinct literal prefixes. An empty list disables automatic expiration.
+  repeated TileboxHostedLifecycleRule rules = 1 [(buf.validate.field).repeated.max_items = 10];
+}
+
+// TileboxHostedBucketReference identifies a Tilebox-hosted object storage bucket.
+// Tilebox provisions the bucket and manages credentials and notifications automatically.
+message TileboxHostedBucketReference {
+  // Server-assigned bucket name. Omit on create; immutable once provisioned and ignored if echoed on update.
+  string bucket = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Geographic region where object data is stored. Omit (UNSPECIFIED) on create to use the default region (EU_CENTRAL).
+  // Cannot change after creation; omit or repeat unchanged on update.
+  TileboxHostedStorageRegion region = 2 [(buf.validate.field).enum.defined_only = true];
+  // Automatic object expiration rules. Omit on create for no rules (the default bucket uses built-in rules).
+  // Omit on update to keep the saved rules; send an empty rules list to clear all rules.
+  TileboxHostedLifecycleRules lifecycle_rules = 3;
 }
 
 // AWSS3BucketReference identifies an Amazon Web Services S3 bucket and its region.
@@ -211,7 +289,7 @@ message TriggeredJobs {
   repeated TriggeredJob triggered_jobs = 1;
 }
 
-// CreateStorageLocationRequest registers an existing bucket, container, or directory.
+// CreateStorageLocationRequest registers an existing bucket, container, or directory, or provisions a Tilebox-hosted bucket.
 // Supply complete credentials when selecting a credential-backed access method.
 message CreateStorageLocationRequest {
   string name = 1 [(buf.validate.field).string = {
@@ -219,7 +297,8 @@ message CreateStorageLocationRequest {
     max_bytes: 1024
   }];
   StorageLocationReference reference = 2 [(buf.validate.field).required = true];
-  // Defaults to a slug derived from the name. If the slug is taken, the server appends a random suffix.
+  // Defaults to a slug derived from the name. If the slug is taken (or "default"), the server appends a random suffix.
+  // The slug "default" is reserved for the organization's automatic default Tilebox-hosted bucket.
   // Use the slug returned by CreateStorageLocation. It cannot change after creation.
   string slug = 3 [
     features.field_presence = EXPLICIT,
@@ -227,6 +306,7 @@ message CreateStorageLocationRequest {
       min_len: 1
       max_len: 100
       pattern: "^[A-Za-z0-9-]*$"
+      not_in: ["default"]
     }
   ];
 }
@@ -272,6 +352,11 @@ message TestStorageAccessRequest {
     ]
     required: true
   };
+  option (buf.validate.message).cel = {
+    id: "test_storage_access.hosted_draft"
+    message: "Tilebox-hosted storage locations cannot be tested before creation."
+    expression: "!(has(this.create_request) && has(this.create_request.reference) && this.create_request.reference.type == 8)"
+  };
 
   string slug = 1 [
     features.field_presence = EXPLICIT,
@@ -308,6 +393,8 @@ message TestStorageAccessResponse {
   bool read = 2 [features.field_presence = EXPLICIT];
   bool write = 3 [features.field_presence = EXPLICIT];
   bool delete = 4 [features.field_presence = EXPLICIT];
+  // Whether the bucket's CORS policy permits browser GET and Range reads from the Tilebox Console.
+  bool cors = 5 [features.field_presence = EXPLICIT];
 }
 
 // ListStorageObjectsRequest lists objects in a saved storage location.
@@ -359,6 +446,190 @@ message ListStorageObjectsResponse {
   string next_page_token = 3;
 }
 
+// CreateStorageObjectURLRequest requests a short-lived read-only HTTPS GET URL for one object.
+message CreateStorageObjectURLRequest {
+  option (buf.validate.message).oneof = {
+    fields: [
+      "id",
+      "slug"
+    ]
+    required: true
+  };
+
+  // The ID of the storage location. Useful for storage event triggered jobs, which store the location ID.
+  tilebox.v1.ID id = 1;
+  // The slug of the storage location.
+  string slug = 2 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_len: 100
+      pattern: "^[A-Za-z0-9-]*$"
+    }
+  ];
+  // Bucket-relative object key without empty, "." or ".." path components.
+  string object_key = 3 [
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 4096
+      not_contains: "\x00"
+    },
+    (buf.validate.field).cel = {
+      id: "storage_object_url.object_key"
+      message: "Use a relative object key without empty, '.' or '..' components."
+      expression: "this.split('/').all(p, p != '' && p != '.' && p != '..')"
+    }
+  ];
+  // Request Content-Disposition: attachment when supported by the provider so browsers download the object.
+  bool download = 4;
+}
+
+// CreateStorageObjectURLResponse contains a read-only HTTPS GET URL for one object.
+message CreateStorageObjectURLResponse {
+  // HTTPS GET URL for reading the object directly from the storage provider.
+  string url = 1;
+  // Expiration time of a signed URL. Absent for unsigned anonymous URLs.
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+// StorageUploadObject describes one object to upload via a presigned HTTPS PUT URL.
+message StorageUploadObject {
+  // Bucket-relative object key without empty, "." or ".." path components.
+  string object_key = 1 [
+    (buf.validate.field).string = {
+      min_bytes: 1
+      max_bytes: 4096
+      not_contains: "\x00"
+    },
+    (buf.validate.field).cel = {
+      id: "storage_upload_object.object_key"
+      message: "Use a relative object key without empty, '.' or '..' components."
+      expression: "this.split('/').all(p, p != '' && p != '.' && p != '..')"
+    }
+  ];
+  // Exact byte size of the object to upload (0 to 5 GiB, the single-PUT provider limit). Required; zero is valid for empty objects.
+  int64 content_length = 2 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).required = true,
+    (buf.validate.field).int64 = {
+      gte: 0
+      lte: 5368709120
+    }
+  ];
+  // Optional MIME content type to sign into the upload request (for example "image/tiff" or "application/json").
+  string content_type = 3 [
+    (buf.validate.field).string.max_bytes = 256,
+    (buf.validate.field).cel = {
+      id: "storage_upload_object.content_type"
+      message: "Content-Type must not contain control characters."
+      expression: "!this.contains('\\r') && !this.contains('\\n') && !this.contains('\\x00')"
+    }
+  ];
+}
+
+// CreateStorageUploadURLsRequest requests short-lived HTTPS PUT upload URLs for a batch of objects.
+message CreateStorageUploadURLsRequest {
+  option (buf.validate.message).cel = {
+    id: "create_storage_upload_urls.unique_object_keys"
+    message: "Upload object keys must be distinct."
+    expression: "this.objects.all(o, this.objects.filter(x, x.object_key == o.object_key).size() == 1)"
+  };
+
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
+  // Objects to upload (1 to 200 per call).
+  repeated StorageUploadObject objects = 2 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 200
+  }];
+}
+
+// StorageUploadURL contains one presigned HTTPS PUT target and the headers the client must send.
+message StorageUploadURL {
+  string object_key = 1;
+  // Presigned HTTPS PUT URL for uploading the object directly to the storage provider.
+  // The uploaded request body size must match the requested content_length.
+  string url = 2;
+  // Expiration time of the upload URL.
+  google.protobuf.Timestamp expires_at = 3;
+  // Required HTTP headers to send with the PUT request (for example Content-Type,
+  // x-ms-blob-type on Azure, or x-amz-request-payer on AWS Requester Pays buckets).
+  map<string, string> headers = 4;
+}
+
+// CreateStorageUploadURLsResponse contains the presigned upload URLs matching the requested objects in order.
+message CreateStorageUploadURLsResponse {
+  repeated StorageUploadURL uploads = 1;
+}
+
+// DeleteStorageObjectsRequest deletes objects by explicit keys or by folder prefix.
+message DeleteStorageObjectsRequest {
+  option (buf.validate.message).oneof = {
+    fields: [
+      "object_keys",
+      "prefix"
+    ]
+    required: true
+  };
+
+  string slug = 1 [(buf.validate.field).string = {
+    min_len: 1
+    max_len: 100
+    pattern: "^[A-Za-z0-9-]*$"
+  }];
+  // Exact bucket-relative object keys to delete (1 to 1000 unique keys per call).
+  repeated string object_keys = 2 [
+    (buf.validate.field).repeated = {
+      max_items: 1000
+      unique: true
+      items: {
+        string: {
+          min_bytes: 1
+          max_bytes: 4096
+          not_contains: "\x00"
+        }
+      }
+    },
+    (buf.validate.field).cel = {
+      id: "delete_storage_objects.object_keys"
+      message: "Use relative object keys without empty, '.' or '..' components."
+      expression: "this.all(k, k.split('/').all(p, p != '' && p != '.' && p != '..'))"
+    }
+  ];
+  // Non-empty folder prefix ending in "/" to delete objects under (for example "jobs/20261216/").
+  // Empty prefix is rejected to prevent accidental whole-bucket deletion.
+  string prefix = 3 [
+    features.field_presence = EXPLICIT,
+    (buf.validate.field).string = {
+      min_bytes: 2
+      max_bytes: 4096
+      not_contains: "\x00"
+    },
+    (buf.validate.field).cel = {
+      id: "delete_storage_objects.prefix"
+      message: "Use a non-empty relative folder prefix ending in '/' without leading slashes, empty components, or dot components."
+      expression: "this.endsWith('/') && !this.startsWith('/') && !this.contains('//') && this.split('/').all(p, p != '.' && p != '..')"
+    }
+  ];
+  // Maximum number of objects to delete in one prefix-delete call. Zero defaults to 1000; maximum is 10000.
+  // Ignored when deleting explicit object_keys.
+  int32 max_objects = 4 [(buf.validate.field).int32 = {
+    gte: 0
+    lte: 10000
+  }];
+}
+
+// DeleteStorageObjectsResponse reports how many objects were deleted in one call.
+message DeleteStorageObjectsResponse {
+  // Number of objects deleted by this request.
+  int64 deleted_count = 1;
+  // True when more objects still match prefix; repeat the request to continue deleting.
+  bool has_more = 2;
+}
+
 // UpdateStorageLocationRequest changes supplied fields and leaves the rest unchanged.
 message UpdateStorageLocationRequest {
   option (buf.validate.message).cel = {
@@ -381,6 +652,8 @@ message UpdateStorageLocationRequest {
   ];
   // Supply the complete reference with unchanged resource coordinates to replace access settings.
   // Omit default_prefix to keep the saved folder, or send an empty string to clear it.
+  // For Tilebox-hosted buckets, only lifecycle_rules and default_prefix can be changed; region cannot
+  // change after creation (omit or repeat unchanged), and OUTPUT_ONLY fields (bucket) are ignored.
   // Omitted credentials are retained within the same method; other omitted settings use their defaults.
   // Switching methods requires complete credentials.
   // Omitting access removes saved credentials. Issued credentials may remain valid.
@@ -404,6 +677,9 @@ enum StorageSubscriptionType {
   // The standalone on-orbit runtime does not require authentication.
   // Successful HTTP deliveries return 204 after jobs and history are committed. Retries can create duplicate jobs.
   STORAGE_SUBSCRIPTION_TYPE_TILEBOX_CLI = 4;
+  // Automatic notification delivery managed by Tilebox for Tilebox-hosted storage locations.
+  // Created and maintained with the bucket; no provider configuration is required.
+  STORAGE_SUBSCRIPTION_TYPE_TILEBOX_HOSTED = 5;
 }
 
 // AWSSNSStorageSubscription identifies the SNS topic whose signed notifications are accepted.
@@ -465,7 +741,7 @@ message StorageSubscription {
   option (buf.validate.message).cel = {
     id: "storage_subscription.type"
     message: "The subscription type must match the delivery configuration."
-    expression: "(this.type == 1 && has(this.aws_sns)) || (this.type == 2 && has(this.google_pubsub)) || (this.type == 3 && has(this.azure_event_grid)) || (this.type == 4 && !has(this.aws_sns) && !has(this.google_pubsub) && !has(this.azure_event_grid))"
+    expression: "(this.type == 1 && has(this.aws_sns)) || (this.type == 2 && has(this.google_pubsub)) || (this.type == 3 && has(this.azure_event_grid)) || ((this.type == 4 || this.type == 5) && !has(this.aws_sns) && !has(this.google_pubsub) && !has(this.azure_event_grid))"
   };
 
   tilebox.v1.ID id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -480,6 +756,7 @@ message StorageSubscription {
   }];
   // Notification delivery URL: HTTPS for the hosted API, HTTP for standalone on-orbit.
   // With a Unix-socket listener, on-orbit returns a relative path to use over that socket.
+  // Empty for STORAGE_SUBSCRIPTION_TYPE_TILEBOX_HOSTED, where Tilebox manages delivery automatically.
   string endpoint = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
   AWSSNSStorageSubscription aws_sns = 7;
@@ -490,6 +767,7 @@ message StorageSubscription {
 // CreateStorageSubscriptionRequest registers notification delivery for a storage location. It enables the
 // Tilebox webhook endpoint to receive object notifications from the provider. Infrastructure on the provider side
 // must then be configured to send notifications to the returned endpoint.
+// STORAGE_SUBSCRIPTION_TYPE_TILEBOX_HOSTED is managed automatically with its bucket and cannot be created here.
 message CreateStorageSubscriptionRequest {
   option (buf.validate.message).oneof = {
     fields: [
@@ -511,7 +789,10 @@ message CreateStorageSubscriptionRequest {
   }];
   StorageSubscriptionType type = 2 [(buf.validate.field).enum = {
     defined_only: true
-    not_in: [0]
+    not_in: [
+      0,
+      5
+    ]
   }];
   AWSSNSStorageSubscription aws_sns = 3;
   GooglePubSubStorageSubscription google_pubsub = 4;
@@ -609,16 +890,22 @@ message TriggeredStorageEvent {
 }
 
 // StorageLocationService manages storage locations, object access, and notifications.
+// Each organization has a reserved "default" slug backed by a Tilebox-hosted bucket that is provisioned on demand
+// the first time it is referenced by slug (for example via GetStorageLocation, UpdateStorageLocation,
+// CreateStorageAccessSession, ListStorageObjects, CreateStorageObjectURL, CreateStorageUploadURLs, or CreateAutomation).
+// ListStorageLocations and DeleteStorageLocation do not trigger provisioning.
 service StorageLocationService {
   // ListStorageLocations lists locations available to the caller.
   rpc ListStorageLocations(google.protobuf.Empty) returns (StorageLocations);
   // GetStorageLocation gets a storage location by slug or ID within the caller's organization.
   rpc GetStorageLocation(GetStorageLocationRequest) returns (StorageLocation);
-  // CreateStorageLocation registers an existing resource with optional object access.
+  // CreateStorageLocation registers an existing resource with optional object access, or provisions a Tilebox-hosted bucket.
   rpc CreateStorageLocation(CreateStorageLocationRequest) returns (StorageLocation);
-  // UpdateStorageLocation changes the name or access settings. Access changes require ownership.
+  // UpdateStorageLocation changes the name or reference settings. Reference changes require ownership.
   rpc UpdateStorageLocation(UpdateStorageLocationRequest) returns (StorageLocation);
-  // DeleteStorageLocation removes the location and its subscriptions from Tilebox without deleting cloud resources.
+  // DeleteStorageLocation removes the location and its subscriptions from Tilebox.
+  // Customer-owned cloud resources are never deleted; Tilebox-hosted buckets and their contents are deleted.
+  // The default hosted location cannot be deleted.
   rpc DeleteStorageLocation(DeleteStorageLocationRequest) returns (google.protobuf.Empty);
 
   // TestStorageAccess reads the specified object or samples a nonempty object from the first listing page.
@@ -626,6 +913,7 @@ service StorageLocationService {
   // Without either object, the read check is skipped.
   // Saved locations require read permission; drafts require creation access.
   // Server tests require public HTTPS endpoints on port 443. Local and client-managed access cannot be tested.
+  // Unsaved Tilebox-hosted drafts are rejected; saved Tilebox-hosted locations return passing checks without probing.
   rpc TestStorageAccess(TestStorageAccessRequest) returns (TestStorageAccessResponse);
   // CreateStorageAccessSession returns connection settings. Location readers may request read or read/write access.
   // For local directories it returns the configured runner-local path without credentials or expiry.
@@ -636,6 +924,18 @@ service StorageLocationService {
   // ListStorageObjects lists bucket or container contents. Requires read permission on the location.
   // Returns FAILED_PRECONDITION for absent or client-managed access, or local locations.
   rpc ListStorageObjects(ListStorageObjectsRequest) returns (ListStorageObjectsResponse);
+  // CreateStorageObjectURL returns a short-lived read-only HTTPS GET URL for one object.
+  // Requires read permission on the location.
+  // Returns FAILED_PRECONDITION for absent or client-managed access, or local locations.
+  rpc CreateStorageObjectURL(CreateStorageObjectURLRequest) returns (CreateStorageObjectURLResponse);
+  // CreateStorageUploadURLs returns short-lived presigned HTTPS PUT URLs for uploading a batch of objects.
+  // Requires manage permission on the location and write-capable credentials (Tilebox-hosted, delegated with allow_write, or static_s3).
+  // Returns FAILED_PRECONDITION for anonymous, client-managed, read-only, or local locations.
+  rpc CreateStorageUploadURLs(CreateStorageUploadURLsRequest) returns (CreateStorageUploadURLsResponse);
+  // DeleteStorageObjects deletes objects by explicit keys or in bounded batches under a folder prefix.
+  // Requires manage permission on the location and write-capable credentials (Tilebox-hosted, delegated with allow_write, or static_s3).
+  // Returns FAILED_PRECONDITION for anonymous, client-managed, read-only, or local locations.
+  rpc DeleteStorageObjects(DeleteStorageObjectsRequest) returns (DeleteStorageObjectsResponse);
 
   // CreateStorageSubscription registers notification delivery and returns the provider setup values.
   rpc CreateStorageSubscription(CreateStorageSubscriptionRequest) returns (StorageSubscription);
@@ -644,6 +944,7 @@ service StorageLocationService {
   // GetStorageSubscription gets a subscription by its ID.
   rpc GetStorageSubscription(tilebox.v1.ID) returns (StorageSubscription);
   // DeleteStorageSubscription stops accepting notifications at its endpoint without deleting cloud resources.
+  // Returns FAILED_PRECONDITION for STORAGE_SUBSCRIPTION_TYPE_TILEBOX_HOSTED, which is managed with its bucket.
   rpc DeleteStorageSubscription(tilebox.v1.ID) returns (google.protobuf.Empty);
   // ListStorageSubscriptionEvents lists received object notifications and the jobs they triggered.
   rpc ListStorageSubscriptionEvents(ListStorageSubscriptionEventsRequest) returns (StorageSubscriptionEvents);

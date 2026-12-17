@@ -291,7 +291,8 @@ message CreateStorageAccessSessionRequest {
       pattern: "^[A-Za-z0-9-]*$"
     }
   ];
-  // Omit to use the configured delegated permissions. Explicit read-write requires allow_write.
+  // Omit to use the configured delegated permissions (read-write for Tilebox-hosted buckets).
+  // Explicit read-write requires allow_write on delegated locations.
   // Static keys, client-managed credentials, anonymous access, and local paths retain their existing permissions.
   StorageAccessPermission access = 3 [(buf.validate.field).enum.defined_only = true];
 }
@@ -321,8 +322,8 @@ message StorageAccessSession {
 
   option (buf.validate.message).cel = {
     id: "storage_access_session.expiry"
-    message: "Only temporary credentials require an expiration."
-    expression: "has(this.expires_at) == ((has(this.s3) && this.s3.session_token != '') || (has(this.gcs) && this.gcs.access_token != '') || (has(this.azure) && this.azure.sas_token != ''))"
+    message: "Temporary credentials require an expiration, and only Tilebox-managed credentials may set one."
+    expression: "((has(this.s3) && this.s3.session_token != '') || (has(this.gcs) && this.gcs.access_token != '') || (has(this.azure) && this.azure.sas_token != '')) ? has(this.expires_at) : (!has(this.expires_at) || (has(this.s3) && this.s3.credential_mode == 3))"
   };
 
   // Use this ID and the original requested access to renew an expiring session.
