@@ -45,6 +45,18 @@ message StorageLocationStats {
   google.protobuf.Timestamp synced_at = 3;
 }
 
+// StorageLocationPermissions reports the caller's effective permissions on a storage location.
+// Receiving a storage location already implies view permission (metadata, subscriptions, events, and automation triggers).
+message StorageLocationPermissions {
+  // Data plane: list objects, read object bytes, open read sessions, and create read-only object URLs.
+  bool can_read_data = 1;
+  // Data plane: open write sessions, upload objects, and delete objects.
+  // Object writes still require write-capable credentials on the location reference.
+  bool can_write_data = 2;
+  // Control plane: update or delete the location, edit lifecycle rules, and manage subscriptions.
+  bool can_manage = 3;
+}
+
 // StorageLocation identifies a bucket, container, or local directory.
 message StorageLocation {
   // Unique identifier of the storage location.
@@ -65,6 +77,9 @@ message StorageLocation {
   StorageLocationReference reference = 6;
   // Periodically synced usage statistics, populated for Tilebox-hosted buckets after the first sync.
   StorageLocationStats stats = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Effective permissions of the caller on this storage location.
+  // Populated by GetStorageLocation, CreateStorageLocation, and UpdateStorageLocation; omitted by ListStorageLocations.
+  StorageLocationPermissions permissions = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // StorageLocationReference identifies a resource and its access settings. Set the field matching type.
@@ -901,9 +916,9 @@ service StorageLocationService {
   rpc GetStorageLocation(GetStorageLocationRequest) returns (StorageLocation);
   // CreateStorageLocation registers an existing resource with optional object access, or provisions a Tilebox-hosted bucket.
   rpc CreateStorageLocation(CreateStorageLocationRequest) returns (StorageLocation);
-  // UpdateStorageLocation changes the name or reference settings. Reference changes require ownership.
+  // UpdateStorageLocation changes the name or reference settings. Requires manage permission on the location.
   rpc UpdateStorageLocation(UpdateStorageLocationRequest) returns (StorageLocation);
-  // DeleteStorageLocation removes the location and its subscriptions from Tilebox.
+  // DeleteStorageLocation removes the location and its subscriptions from Tilebox. Requires manage permission on the location.
   // Customer-owned cloud resources are never deleted; Tilebox-hosted buckets and their contents are deleted.
   // The default hosted location cannot be deleted.
   rpc DeleteStorageLocation(DeleteStorageLocationRequest) returns (google.protobuf.Empty);
@@ -911,29 +926,30 @@ service StorageLocationService {
   // TestStorageAccess reads the specified object or samples a nonempty object from the first listing page.
   // If listing yields no eligible object, it reads the temporary object if the write test creates one.
   // Without either object, the read check is skipped.
-  // Saved locations require read permission; drafts require creation access.
+  // Saved locations require read_data permission (or write_data when verify_write is set); drafts require creation access.
   // Server tests require public HTTPS endpoints on port 443. Local and client-managed access cannot be tested.
   // Unsaved Tilebox-hosted drafts are rejected; saved Tilebox-hosted locations return passing checks without probing.
   rpc TestStorageAccess(TestStorageAccessRequest) returns (TestStorageAccessResponse);
-  // CreateStorageAccessSession returns connection settings. Location readers may request read or read/write access.
+  // CreateStorageAccessSession returns connection settings.
+  // Requires read_data permission for read sessions and write_data permission for read/write sessions.
   // For local directories it returns the configured runner-local path without credentials or expiry.
   // The server does not check whether the path exists or whether the runner can access it.
   // Cloud connections specify whether to use unsigned requests, caller credentials, or returned credentials.
   // Missing cloud access configuration returns FAILED_PRECONDITION.
   rpc CreateStorageAccessSession(CreateStorageAccessSessionRequest) returns (StorageAccessSession);
-  // ListStorageObjects lists bucket or container contents. Requires read permission on the location.
+  // ListStorageObjects lists bucket or container contents. Requires read_data permission on the location.
   // Returns FAILED_PRECONDITION for absent or client-managed access, or local locations.
   rpc ListStorageObjects(ListStorageObjectsRequest) returns (ListStorageObjectsResponse);
   // CreateStorageObjectURL returns a short-lived read-only HTTPS GET URL for one object.
-  // Requires read permission on the location.
+  // Requires read_data permission on the location.
   // Returns FAILED_PRECONDITION for absent or client-managed access, or local locations.
   rpc CreateStorageObjectURL(CreateStorageObjectURLRequest) returns (CreateStorageObjectURLResponse);
   // CreateStorageUploadURLs returns short-lived presigned HTTPS PUT URLs for uploading a batch of objects.
-  // Requires manage permission on the location and write-capable credentials (Tilebox-hosted, delegated with allow_write, or static_s3).
+  // Requires write_data permission on the location and write-capable credentials (Tilebox-hosted, delegated with allow_write, or static_s3).
   // Returns FAILED_PRECONDITION for anonymous, client-managed, read-only, or local locations.
   rpc CreateStorageUploadURLs(CreateStorageUploadURLsRequest) returns (CreateStorageUploadURLsResponse);
   // DeleteStorageObjects deletes objects by explicit keys or in bounded batches under a folder prefix.
-  // Requires manage permission on the location and write-capable credentials (Tilebox-hosted, delegated with allow_write, or static_s3).
+  // Requires write_data permission on the location and write-capable credentials (Tilebox-hosted, delegated with allow_write, or static_s3).
   // Returns FAILED_PRECONDITION for anonymous, client-managed, read-only, or local locations.
   rpc DeleteStorageObjects(DeleteStorageObjectsRequest) returns (DeleteStorageObjectsResponse);
 
